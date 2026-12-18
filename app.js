@@ -182,7 +182,7 @@ routes.login = async () => {
   <div style="min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:20px 0">
     <div class="center" style="margin-bottom:22px">
       <div class="logo-plate" style="margin:0 auto 16px"><img src="img/logo-full.png" alt="schoola — عقيدتي × كتابي"></div>
-      <span class="door-chip ${isServe ? 'door-chip-serve' : ''}">${esc(doorChip)}</span>
+      <div><span class="door-chip ${isServe ? 'door-chip-serve' : ''}">${esc(doorChip)}</span></div>
       <h1 class="display" style="font-size:32px;background:linear-gradient(180deg,#FFF6E2,#C9A45C);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:10px">${esc(S.settings.name || 'مدرسة سكولا')}</h1>
       <p class="muted small" style="margin-top:4px">${esc(subtitle)}</p>
     </div>
