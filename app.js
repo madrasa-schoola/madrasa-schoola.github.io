@@ -162,6 +162,7 @@ window.addEventListener('hashchange', render);
 /* ---------- login / setup ---------- */
 routes.login = async () => {
   if (S.token) { location.hash = '#/'; return ''; }
+  if (ENTRY === 'serve') return classDoor();
   const boot = await api('api_bootstrap');
   S.settings = boot.settings || {};
   const setup = boot.needs_setup;
@@ -317,6 +318,64 @@ async function servantHome() {
    attendance
    ============================================================ */
 const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meeting: null, dirty: false };
+
+/* ---------- the servant door: pick a فصل, its password, your name ---------- */
+async function classDoor() {
+  const boot = await api('api_bootstrap');
+  S.settings = boot.settings || {};
+  let classes = [];
+  try { classes = await api('api_class_list'); } catch (e) { classes = []; }
+  let savedName = '';
+  try { savedName = localStorage.getItem('skola_servant_name') || ''; } catch (e) {}
+  return `
+  <div style="min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:20px 0">
+    <div class="center" style="margin-bottom:22px">
+      <div><div class="logo-plate" style="margin:0 auto 16px"><img src="img/logo-full.png" alt="schoola — عقيدتي × كتابي"></div></div>
+      <div><span class="door-chip door-chip-serve">باب الخدام</span></div>
+      <h1 class="display" style="font-size:32px;background:linear-gradient(180deg,#FFF6E2,#C9A45C);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:10px">${esc(S.settings.name || 'مدرسة سكولا')}</h1>
+      <p class="muted small" style="margin-top:4px">ادخل بكلمة سر فصلك</p>
+    </div>
+    <div class="card">
+      <div class="card-title"><h3>دخول الفصل</h3><span class="eyebrow">أهلاً</span></div>
+      ${classes.length ? `<form id="class-door-form">
+        <div class="field"><label>الفصل</label><select class="input" name="track_id" required>
+          ${classes.map(c => `<option value="${c.id}">${esc(c.name)}${c.has_password ? ' 🔒' : ''}</option>`).join('')}
+        </select></div>
+        <div class="field"><label>كلمة سر الفصل</label><input class="input" name="password" type="password" autocomplete="off" placeholder="اللي المسؤول حاططها للفصل"></div>
+        <div class="field"><label>اسمك</label><input class="input" name="name" value="${esc(savedName)}" placeholder="اسمك، عشان يتسجل بيه الحضور" required></div>
+        <div class="door-error" id="class-door-error" hidden></div>
+        <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
+      </form>` : '<div class="empty">مفيش فصول لسه — كلّم المسؤول</div>'}
+      <p class="hint door-switch">لو انت المسؤول: <a href="admin.html">ادخل من باب المسؤول</a></p>
+    </div>
+  </div>`;
+}
+
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest ? e.target.closest('form') : null;
+  if (!form || form.getAttribute('id') !== 'class-door-form') return;
+  e.preventDefault();
+  const f = new FormData(form);
+  const btn = form.querySelector('button[type=submit]');
+  if (btn) btn.disabled = true;
+  try {
+    const out = await api('api_class_login', {
+      p_track_id: Number(f.get('track_id')),
+      p_password: String(f.get('password') || '') || null,
+      p_name: String(f.get('name') || '').trim(),
+    });
+    try { localStorage.setItem('skola_servant_name', String(f.get('name') || '').trim()); } catch (err) {}
+    setSession(out.token, out.staff, out.settings);
+    setClass(out.track.id);
+    ATT.trackId = out.track.id;
+    location.hash = '#/attendance';
+    render();
+  } catch (err) {
+    const box = document.getElementById('class-door-error');
+    if (box) { box.textContent = err.message; box.hidden = false; } else toast(err.message, true);
+    if (btn) btn.disabled = false;
+  }
+});
 
 /* ---------- the class a servant signed in to ---------- */
 const setClass = (id) => { S.classId = id || null; try { id ? localStorage.setItem('skola_class', String(id)) : localStorage.removeItem('skola_class'); } catch (e) {} };
