@@ -322,6 +322,19 @@ const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meetin
 /* ---------- the servant door: pick a فصل, its password, your name ---------- */
 let DOOR_TYPED = false, DOOR_NAME = '';
 document.addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-pick-class]');
+  if (pick) {
+    const form = document.querySelector('#class-door-form');
+    if (form) {
+      const hid = form.querySelector('input[name=track_id]');
+      if (hid) hid.value = pick.dataset.pickClass;
+      [...document.querySelectorAll('[data-pick-class]')].forEach(r => {
+        r.style.outline = r === pick ? '1px solid rgba(201,164,92,.55)' : 'none';
+        r.style.borderRadius = '14px';
+      });
+    }
+    return;
+  }
   const m = e.target.closest('[data-door-mode]');
   if (!m) return;
   e.preventDefault();
@@ -360,9 +373,16 @@ async function classDoor() {
         <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
       </form>`
       : classes.length ? `<form id="class-door-form">
-        <div class="field"><label>الفصل</label><select class="input" name="track_id" required>
-          ${classes.map(c => `<option value="${c.id}">${esc(c.name)}${c.has_password ? ' 🔒' : ''}</option>`).join('')}
-        </select>
+        <div class="field"><label>الفصل</label>
+          <input type="hidden" name="track_id" value="${classes[0].id}">
+          <div class="rows" id="door-class-list">
+            ${classes.map((c, i) => `<div class="row" data-pick-class="${c.id}" style="${i === 0 ? 'outline:1px solid rgba(201,164,92,.55);border-radius:14px' : ''}">
+              <div class="avatar">${esc(initials(c.name))}</div>
+              <div class="main"><div class="t">${esc(c.name)}</div>
+                <div class="m">${c.has_password ? 'مقفول برمز الفصل' : 'من غير رمز'}</div></div>
+              <span class="badge ${c.has_password ? 'bad' : 'ok'}">${c.has_password ? '🔒' : 'مفتوح'}</span>
+            </div>`).join('')}
+          </div>
           <div class="hint"><a href="#" data-door-mode="type">أو اكتب اسم الفصل و رمزه</a></div></div>
         <div class="field"><label>رمز الفصل</label><input class="input" name="class_pw" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="الرمز اللي المسؤول حاططه للفصل"></div>
         <div class="field"><label>اسمك</label><input class="input" name="name" value="${esc(savedName)}" placeholder="اسمك، عشان يتسجل بيه الحضور" required></div>
