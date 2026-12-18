@@ -1,0 +1,1 @@
+window.SKOLA_CONFIG = {"apiBase": "https://xwpsvnywywniivgjggnu.supabase.co/rest/v1", "anonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh3cHN2bnl3eXduaWl2Z2pnZ251Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MzU3NzUsImV4cCI6MjExMjUxMTc3NX0.ow89WjlPqBL4yCvGz--ZThH5CXEAlP67BEeRuhure48", "schema": "schoola"};
