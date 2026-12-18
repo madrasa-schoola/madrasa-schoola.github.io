@@ -323,8 +323,8 @@ const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meetin
 async function classDoor() {
   const boot = await api('api_bootstrap');
   S.settings = boot.settings || {};
-  let classes = [];
-  try { classes = await api('api_class_list'); } catch (e) { classes = []; }
+  let classes = null;
+  try { classes = await api('api_class_list'); } catch (e) { classes = null; }
   let savedName = '';
   try { savedName = localStorage.getItem('skola_servant_name') || ''; } catch (e) {}
   return `
@@ -337,11 +337,13 @@ async function classDoor() {
     </div>
     <div class="card">
       <div class="card-title"><h3>دخول الفصل</h3><span class="eyebrow">أهلاً</span></div>
-      ${classes.length ? `<form id="class-door-form">
+      ${classes === null ? `<div class="empty"><span class="big">!</span>مش قادر أجيب الفصول دلوقتي</div>
+        <button class="btn btn-soft btn-block mt" onclick="location.reload()">جرّب تاني</button>`
+      : classes.length ? `<form id="class-door-form">
         <div class="field"><label>الفصل</label><select class="input" name="track_id" required>
           ${classes.map(c => `<option value="${c.id}">${esc(c.name)}${c.has_password ? ' 🔒' : ''}</option>`).join('')}
         </select></div>
-        <div class="field"><label>كلمة سر الفصل</label><input class="input" name="password" type="password" autocomplete="off" placeholder="اللي المسؤول حاططها للفصل"></div>
+        <div class="field"><label>كلمة سر الفصل</label><input class="input" name="class_pw" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="اللي المسؤول حاططها للفصل"></div>
         <div class="field"><label>اسمك</label><input class="input" name="name" value="${esc(savedName)}" placeholder="اسمك، عشان يتسجل بيه الحضور" required></div>
         <div class="door-error" id="class-door-error" hidden></div>
         <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
@@ -361,7 +363,7 @@ document.addEventListener('submit', async (e) => {
   try {
     const out = await api('api_class_login', {
       p_track_id: Number(f.get('track_id')),
-      p_password: String(f.get('password') || '') || null,
+      p_password: String(f.get('class_pw') || '').trim() || null,
       p_name: String(f.get('name') || '').trim(),
     });
     try { localStorage.setItem('skola_servant_name', String(f.get('name') || '').trim()); } catch (err) {}
