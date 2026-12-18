@@ -320,6 +320,17 @@ async function servantHome() {
 const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meeting: null, dirty: false };
 
 /* ---------- the servant door: pick a فصل, its password, your name ---------- */
+let DOOR_TYPED = false, DOOR_NAME = '';
+document.addEventListener('click', (e) => {
+  const m = e.target.closest('[data-door-mode]');
+  if (!m) return;
+  e.preventDefault();
+  const form = document.querySelector('#class-door-form');
+  if (form) { const inp = form.querySelector('[name=class_name]'); if (inp) DOOR_NAME = inp.value; }
+  DOOR_TYPED = m.dataset.doorMode === 'type';
+  render();
+});
+
 async function classDoor() {
   const boot = await api('api_bootstrap');
   S.settings = boot.settings || {};
@@ -337,13 +348,23 @@ async function classDoor() {
     </div>
     <div class="card">
       <div class="card-title"><h3>دخول الفصل</h3><span class="eyebrow">أهلاً</span></div>
-      ${classes === null ? `<div class="empty"><span class="big">!</span>مش قادر أجيب الفصول دلوقتي</div>
+      ${classes === null ? `<div class="empty"><span class="big">!</span>مش قادر أجيب القايمة دلوقتي — اكتب اسم الفصل</div>
         <button class="btn btn-soft btn-block mt" onclick="location.reload()">جرّب تاني</button>`
+      : ''}
+      ${(classes === null || DOOR_TYPED) ? `<form id="class-door-form">
+        <div class="field"><label>اسم الفصل</label><input class="input" name="class_name" value="${esc(DOOR_NAME)}" placeholder="زي ما المسؤول سمّاه" required autocapitalize="off" autocorrect="off" spellcheck="false">
+          ${classes && classes.length ? '<div class="hint"><a href="#" data-door-mode="pick">أو اختار من القايمة</a></div>' : ''}</div>
+        <div class="field"><label>رمز الفصل</label><input class="input" name="class_pw" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="الرمز اللي المسؤول حاططه للفصل"></div>
+        <div class="field"><label>اسمك</label><input class="input" name="name" value="${esc(savedName)}" placeholder="اسمك، عشان يتسجل بيه الحضور" required></div>
+        <div class="door-error" id="class-door-error" hidden></div>
+        <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
+      </form>`
       : classes.length ? `<form id="class-door-form">
         <div class="field"><label>الفصل</label><select class="input" name="track_id" required>
           ${classes.map(c => `<option value="${c.id}">${esc(c.name)}${c.has_password ? ' 🔒' : ''}</option>`).join('')}
-        </select></div>
-        <div class="field"><label>كلمة سر الفصل</label><input class="input" name="class_pw" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="اللي المسؤول حاططها للفصل"></div>
+        </select>
+          <div class="hint"><a href="#" data-door-mode="type">أو اكتب اسم الفصل و رمزه</a></div></div>
+        <div class="field"><label>رمز الفصل</label><input class="input" name="class_pw" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="الرمز اللي المسؤول حاططه للفصل"></div>
         <div class="field"><label>اسمك</label><input class="input" name="name" value="${esc(savedName)}" placeholder="اسمك، عشان يتسجل بيه الحضور" required></div>
         <div class="door-error" id="class-door-error" hidden></div>
         <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
@@ -361,11 +382,14 @@ document.addEventListener('submit', async (e) => {
   const btn = form.querySelector('button[type=submit]');
   if (btn) btn.disabled = true;
   try {
-    const out = await api('api_class_login', {
-      p_track_id: Number(f.get('track_id')),
+    const typedName = f.get('class_name');
+    const payload = {
       p_password: String(f.get('class_pw') || '').trim() || null,
       p_name: String(f.get('name') || '').trim(),
-    });
+    };
+    if (typedName === null) payload.p_track_id = Number(f.get('track_id'));
+    else payload.p_class_name = String(typedName || '').trim();
+    const out = await api('api_class_login', payload);
     try { localStorage.setItem('skola_servant_name', String(f.get('name') || '').trim()); } catch (err) {}
     setSession(out.token, out.staff, out.settings);
     setClass(out.track.id);
