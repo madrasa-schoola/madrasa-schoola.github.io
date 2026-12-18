@@ -169,26 +169,46 @@ routes.login = async () => {
   const boot = await api('api_bootstrap');
   S.settings = boot.settings || {};
   const setup = boot.needs_setup;
+  const isServe = ENTRY === 'serve';
+  const doorChip = setup ? 'أول مرة' : (isServe ? 'باب الخدام' : 'باب المسؤول');
+  const subtitle = setup ? 'إعداد أول مرة — حساب المسؤول'
+    : (isServe ? 'باب الخدام — تسجيل الحضور والنقاط' : 'باب المسؤول — إدارة المدرسة');
+  const cardTitle = setup ? 'أنشئ حساب المسؤول' : (isServe ? 'دخول الخادم' : 'دخول المسؤول');
+  const btnLabel = setup ? 'إنشاء الحساب وبدء' : (isServe ? 'دخول كخادم' : 'دخول كمسؤول');
+  const otherDoor = setup ? '' : (isServe
+    ? `<p class="hint door-switch">لو انت المسؤول: <a href="admin.html">ادخل من باب المسؤول</a></p>`
+    : `<p class="hint door-switch">لو انت خادم: <a href="serve.html">ادخل من باب الخدام</a></p>`);
   return `
   <div style="min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:20px 0">
     <div class="center" style="margin-bottom:22px">
       <div class="logo-plate" style="margin:0 auto 16px"><img src="img/logo-full.png" alt="schoola — عقيدتي × كتابي"></div>
-      <h1 class="display" style="font-size:32px;background:linear-gradient(180deg,#FFF6E2,#C9A45C);-webkit-background-clip:text;background-clip:text;color:transparent">${esc(S.settings.name || 'مدرسة سكولا')}</h1>
-      <p class="muted small" style="margin-top:4px">${setup ? 'إعداد أول مرة — حساب المسؤول' : (ENTRY === 'serve' ? 'دخول الخدام — حضور ونقاط' : 'لوحة المسؤول')}</p>
+      <span class="door-chip ${isServe ? 'door-chip-serve' : ''}">${esc(doorChip)}</span>
+      <h1 class="display" style="font-size:32px;background:linear-gradient(180deg,#FFF6E2,#C9A45C);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:10px">${esc(S.settings.name || 'مدرسة سكولا')}</h1>
+      <p class="muted small" style="margin-top:4px">${esc(subtitle)}</p>
     </div>
     <div class="card">
-      <div class="card-title"><h3>${setup ? 'أنشئ حساب المسؤول' : (ENTRY === 'serve' ? 'دخول الخدام' : 'دخول المسؤول')}</h3><span class="eyebrow">${setup ? 'بداية' : 'أهلاً'}</span></div>
+      <div class="card-title"><h3>${esc(cardTitle)}</h3><span class="eyebrow">${setup ? 'بداية' : 'أهلاً'}</span></div>
       <form id="login-form">
         <div class="field"><label>اسم المستخدم</label><input class="input" name="username" autocomplete="username" required value="${setup ? 'admin' : ''}"></div>
         ${setup ? `<div class="field"><label>اسمك</label><input class="input" name="full_name" placeholder="مثال: مينا فؤاد"></div>
         <div class="field"><label>اسم المدرسة</label><input class="input" name="school_name" value="${esc(S.settings.name || 'مدرسة سكولا')}"></div>` : ''}
         <div class="field"><label>كلمة السر</label><input class="input" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required></div>
-        <button class="btn btn-gold btn-block mt" type="submit">${setup ? 'إنشاء الحساب وبدء' : 'دخول'}</button>
+        <div class="door-error" id="door-error" hidden></div>
+        <button class="btn btn-gold btn-block mt" type="submit">${btnLabel}</button>
       </form>
-      ${setup ? '<p class="hint">كلمة السر دي بتاعتك انت، وهي اللي بتمنح منها الخدام الصلاحيات بعد كده.</p>' : ''}
+      ${setup ? '<p class="hint">كلمة السر دي بتاعتك انت، وهي اللي بتمنح منها الخدام الصلاحيات بعد كده.</p>' : otherDoor}
     </div>
   </div>`;
 };
+
+function showDoorError(html) {
+  const box = document.getElementById('door-error');
+  if (!box) { toast(html.replace(/<[^>]+>/g, ''), true); return; }
+  box.innerHTML = html;
+  box.hidden = false;
+  const pw = document.querySelector('#login-form input[name=password]');
+  if (pw) pw.value = '';
+}
 
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest ? e.target.closest('form') : null;
@@ -207,13 +227,13 @@ document.addEventListener('submit', async (e) => {
       out = await api('api_login', { p_username: f.get('username'), p_password: f.get('password') });
     }
     if (ENTRY === 'serve' && out.staff.role === 'admin') {
-      toast('ده حساب مسؤول — ادخل من لوحة المسؤول', true);
-      location.href = 'admin.html';
+      showDoorError('الحساب ده حساب مسؤول، مش خادم. <a href="admin.html">ادخل من باب المسؤول</a>');
+      btn.disabled = false;
       return;
     }
     if (ENTRY === 'admin' && out.staff.role !== 'admin') {
-      toast('ده حساب خادم — ادخل من لينك الخدام', true);
-      location.href = 'serve.html';
+      showDoorError('الحساب ده حساب خادم. <a href="serve.html">ادخل من باب الخدام</a>');
+      btn.disabled = false;
       return;
     }
     setSession(out.token, out.staff, out.settings);
