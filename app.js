@@ -26,7 +26,7 @@ const PERMS = [
   ['students.view', 'عرض الطلاب'], ['students.edit', 'إضافة وتعديل الطلاب'],
   ['attendance.take', 'تسجيل الحضور'], ['points.give', 'إضافة النقاط'],
   ['import', 'استيراد من الإكسل'], ['reports.view', 'التقارير'],
-  ['tracks.manage', 'إدارة المسارات'], ['staff.manage', 'إدارة الخدام'],
+  ['tracks.manage', 'إدارة الفصول'], ['staff.manage', 'إدارة الخدام'],
 ];
 const TYPES = [
   { key: 'mass', label: 'القداس' },
@@ -34,11 +34,7 @@ const TYPES = [
   { key: 'class', label: 'حضور الحصة' },
 ];
 const typeLabel = (k) => (TYPES.find(t => t.key === k) || {}).label || k;
-const trackLabel = (t) => {
-  if (!t) return '';
-  const parent = (S.tracks || []).find(x => x.id === t.parent_id);
-  return parent ? t.name + ' · ' + parent.name : t.name;
-};
+const trackLabel = (t) => (t ? t.name : '');
 const has = (perm) => S.me && (S.me.role === 'admin' || !!(S.me.perms && S.me.perms[perm]));
 
 function toast(msg, isErr) {
@@ -252,6 +248,7 @@ document.addEventListener('click', (e) => {
    home
    ============================================================ */
 routes.home = async () => {
+  if (S.me && S.me.role !== 'admin') return servantHome();
   const d = await api('api_dashboard');
   S.settings = d.settings || S.settings;
   const today = todayISO();
@@ -265,7 +262,7 @@ routes.home = async () => {
   </section>
   <div class="stats">
     <div class="stat"><div class="k">الطلاب</div><div class="v num">${st}</div><div class="s">طالب مسجّل</div></div>
-    <div class="stat"><div class="k">المسارات</div><div class="v num">${d.tracks || 0}</div><div class="s">مسار</div></div>
+    <div class="stat"><div class="k">الفصول</div><div class="v num">${d.tracks || 0}</div><div class="s">فصل</div></div>
     <div class="stat"><div class="k">اجتماعات آخر ٣٠ يوم</div><div class="v num">${d.meetings_30 || 0}</div><div class="s">اجتماع</div></div>
     <div class="stat"><div class="k">نقاط آخر ٣٠ يوم</div><div class="v num">${d.points_30 || 0}</div><div class="s">نقطة</div></div>
   </div>
@@ -285,23 +282,122 @@ routes.home = async () => {
     ${(d.top || []).length ? `<div class="rows">${d.top.map((s, i) => `
       <div class="row">
         <div class="avatar">${i + 1}</div>
-        <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون مسار')}</div></div>
+        <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون فصل')}</div></div>
         <span class="badge">${s.points_total} نقطة</span>
       </div>`).join('')}</div>` : '<div class="empty">مفيش طلاب لسه</div>'}
   </div>
   <div class="mt2"></div>`;
 };
 
+async function servantHome() {
+  const tracks = await myTracks();
+  return `
+  <section class="hero">
+    <div class="eyebrow">${esc(fmtDate(todayISO()))}</div>
+    <h1>${esc(S.settings.name || 'مدرسة سكولا')}</h1>
+    <p>أهلاً ${esc(S.me.full_name)} — اختار الفصل بتاعك وادخل بكلمة سرّه</p>
+  </section>
+  <div class="card mt">
+    <div class="card-title"><h3>فصولك</h3><span class="eyebrow">${tracks.length} فصل</span></div>
+    <div class="small muted">كل فصل ليه كلمة سر من المسؤول. تدخلها مرة، والفصل يفضل مفتوح معاك.</div>
+    <div class="rule"></div>
+    ${tracks.length ? `<div class="rows">${tracks.map(t => `
+      <div class="row" data-class-open="${t.id}">
+        <div class="avatar">${esc(initials(t.name))}</div>
+        <div class="main"><div class="t">${esc(t.name)}</div>
+          <div class="m">${t.students} طالب · ${t.locked ? 'مقفول بكلمة سر' : 'مفتوح'}</div></div>
+        <span class="badge ${t.locked ? 'bad' : 'ok'}">${t.locked ? '🔒 ادخل' : 'ادخل'}</span>
+      </div>`).join('')}</div>`
+      : '<div class="empty">مفيش فصول متاحة ليك — كلّم المسؤول</div>'}
+  </div>
+  <div class="mt2"></div>`;
+}
+
 /* ============================================================
    attendance
    ============================================================ */
 const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meeting: null, dirty: false };
 
+/* ---------- the class a servant signed in to ---------- */
+const setClass = (id) => { S.classId = id || null; try { id ? localStorage.setItem('skola_class', String(id)) : localStorage.removeItem('skola_class'); } catch (e) {} };
+S.classId = (() => { try { const v = Number(localStorage.getItem('skola_class')); return v > 0 ? v : null; } catch (e) { return null; } })();
+const myTracks = async () => { const t = await api('api_tracks'); S.tracks = t; return t; };
+const currentTrack = (tracks) => tracks.find(t => t.id === (S.classId || ATT.trackId)) || tracks[0];
+
+function classGateHTML(cur, tracks, title) {
+  return `
+  <div class="card">
+    <div class="card-title"><h3>${esc(title || 'دخول الفصل')}</h3><span class="eyebrow">مقفول</span></div>
+    <div class="chips">${tracks.map(t => `<button class="chip ${t.id === cur.id ? 'on' : ''}" data-class-pick="${t.id}">${esc(t.name)}${t.locked ? ' 🔒' : ''}</button>`).join('')}</div>
+    <div class="rule"></div>
+    <div class="small muted">الفصل ده ليه كلمة سر من المسؤول. ادخلها عشان تفتحه وتسجّل فيه.</div>
+    <form id="class-unlock-form" class="mt">
+      <input type="hidden" name="track_id" value="${cur.id}">
+      <div class="field"><label>كلمة سر الفصل</label><input class="input" name="password" type="password" autocomplete="off" required autofocus></div>
+      <div class="door-error" id="class-error" hidden></div>
+      <button class="btn btn-gold btn-block mt" type="submit">دخول الفصل</button>
+    </form>
+  </div>
+  <div class="mt2"></div>`;
+}
+
+function classSheet(t) {
+  openSheet(`
+    <h3>كلمة سر الفصل</h3>
+    <p class="small muted">${esc(t.name)}</p>
+    <form id="class-unlock-form">
+      <input type="hidden" name="track_id" value="${t.id}">
+      <div class="field"><label>كلمة السر</label><input class="input" name="password" type="password" autocomplete="off" required autofocus></div>
+      <div class="door-error" id="class-error" hidden></div>
+      <div class="pill-row"><button class="btn btn-gold" type="submit">دخول</button>
+        <button class="btn btn-ghost" type="button" data-close="1">إلغاء</button></div>
+    </form>`);
+}
+
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest ? e.target.closest('form') : null;
+  if (!form || form.getAttribute('id') !== 'class-unlock-form') return;
+  e.preventDefault();
+  const f = new FormData(form);
+  const btn = form.querySelector('button[type=submit]');
+  if (btn) btn.disabled = true;
+  try {
+    await api('api_track_unlock', { p_track_id: Number(f.get('track_id')), p_password: f.get('password') });
+    setClass(Number(f.get('track_id')));
+    ATT.trackId = S.classId;
+    closeSheet(); toast('الفصل اتفتح');
+    if (S.route === '#/students' || location.hash === '#/attendance') render();
+    else location.hash = '#/attendance';
+  } catch (err) {
+    const box = document.getElementById('class-error');
+    if (box) { box.textContent = err.message; box.hidden = false; }
+    else toast(err.message, true);
+    if (btn) btn.disabled = false;
+  }
+});
+
+document.addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-class-pick]');
+  if (pick) { const t = (S.tracks || []).find(x => x.id === Number(pick.dataset.classPick)); if (t) { if (t.locked) classSheet(t); else { setClass(t.id); render(); } } return; }
+  const op = e.target.closest('[data-class-open]');
+  if (op) {
+    const t = (S.tracks || []).find(x => x.id === Number(op.dataset.classOpen));
+    if (!t) return;
+    if (t.locked) classSheet(t);
+    else { setClass(t.id); ATT.trackId = t.id; location.hash = '#/attendance'; }
+  }
+});
+
 routes.attendance = async () => {
   if (!has('attendance.take')) return `<div class="card"><div class="empty">مالكش صلاحية تسجيل الحضور</div></div>`;
-  const tracks = await api('api_tracks');
-  S.tracks = tracks;
-  if (!tracks.length) return `<div class="card"><div class="empty"><span class="big">＋</span>لازم المسؤول يعمل مسار الأول</div></div>`;
+  const tracks = await myTracks();
+  if (!tracks.length) return `<div class="card"><div class="empty"><span class="big">＋</span>لازم المسؤول يعمل فصل الأول</div></div>`;
+  if (S.me.role !== 'admin') {
+    const cur = currentTrack(tracks);
+    ATT.trackId = cur.id;
+    if (cur.locked) return classGateHTML(cur, tracks, 'تسجيل الحضور');
+    return attendanceBody(tracks);
+  }
   if (!ATT.trackId || !tracks.some(t => t.id === ATT.trackId)) ATT.trackId = tracks[0].id;
   return attendanceBody(tracks);
 };
@@ -310,7 +406,7 @@ function attendanceBody(tracks) {
   return `
   <div class="card">
     <div class="card-title"><h3>تسجيل الحضور</h3><span class="eyebrow">${esc(fmtShort(ATT.date))}</span></div>
-    <div class="chips">${tracks.map(t => `<button class="chip ${t.id === ATT.trackId ? 'on' : ''}" data-track="${t.id}">${esc(trackLabel(t))}</button>`).join('')}</div>
+    <div class="chips">${tracks.map(t => `<button class="chip ${t.id === ATT.trackId ? 'on' : ''}" data-track="${t.id}">${esc(trackLabel(t))}${t.locked ? ' 🔒' : ''}</button>`).join('')}</div>
     <div class="rule"></div>
     <div class="chips">${TYPES.map(t => `<button class="chip ${t.key === ATT.kind ? 'on' : ''}" data-att-kind="${t.key}">${esc(t.label)}</button>`).join('')}</div>
     <div class="field mt" style="margin-bottom:0"><label>التاريخ</label><input class="input" type="date" id="att-date" value="${ATT.date}"></div>
@@ -347,7 +443,7 @@ function renderRoster() {
           ${opts.map(([s, label]) => `<button data-s="${s}" class="${r.status === s ? 'on' : ''}">${label}</button>`).join('')}
         </div>
       </div>`).join('')}</div>`
-      : '<div class="empty">مفيش طلاب في المسار ده — ضيفهم من صفحة الطلاب أو من الإكسل</div>'}
+      : '<div class="empty">مفيش طلاب في الفصل ده — ضيفهم من صفحة الطلاب أو من الإكسل</div>'}
     <div class="rule"></div>
     <div class="small muted">مسجّل: ${counted} من ${ATT.roster.length}</div>`;
   const bar = $('#att-bar');
@@ -359,7 +455,13 @@ function renderRoster() {
 
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('[data-track]');
-  if (chip) { ATT.trackId = Number(chip.dataset.track); $$('.chip').forEach(c => c.classList.toggle('on', c === chip)); loadRoster(); return; }
+  if (chip) {
+    const t = (S.tracks || []).find(x => x.id === Number(chip.dataset.track));
+    if (t && t.locked) { classSheet(t); return; }
+    ATT.trackId = Number(chip.dataset.track);
+    $$('.chip').forEach(c => c.classList.toggle('on', c === chip));
+    loadRoster(); return;
+  }
   const segBtn = e.target.closest('.seg button');
   if (segBtn) {
     const seg = segBtn.closest('.seg');
@@ -396,7 +498,12 @@ document.addEventListener('change', (e) => {
    ============================================================ */
 const STU = { trackId: 0, q: '' };
 routes.students = async () => {
-  const tracks = await api('api_tracks'); S.tracks = tracks;
+  const tracks = await myTracks();
+  if (S.me.role !== 'admin') {
+    const cur = currentTrack(tracks);
+    STU.trackId = cur.id;
+    if (cur.locked) return classGateHTML(cur, tracks, 'الطلاب');
+  }
   const list = await api('api_students', { p_track_id: STU.trackId || null, p_q: STU.q || null });
   return `
   <div class="card">
@@ -410,7 +517,7 @@ routes.students = async () => {
       <div class="row" data-student-row="${s.id}">
         <div class="avatar">${esc(initials(s.name))}</div>
         <div class="main"><div class="t">${esc(s.name)}</div>
-          <div class="m">${esc(s.track_name || 'بدون مسار')}${s.code ? ' · ' + esc(s.code) : ''}</div></div>
+          <div class="m">${esc(s.track_name || 'بدون فصل')}${s.code ? ' · ' + esc(s.code) : ''}</div></div>
         <span class="badge">${s.points_total}</span>
       </div>`).join('')}</div>`
       : '<div class="empty"><span class="big">☰</span>مفيش طلاب هنا</div>'}
@@ -437,7 +544,7 @@ document.addEventListener('input', (e) => {
       card.innerHTML = list.length ? `<div class="rows">${list.map(s => `
         <div class="row" data-student-row="${s.id}">
           <div class="avatar">${esc(initials(s.name))}</div>
-          <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون مسار')}</div></div>
+          <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون فصل')}</div></div>
           <span class="badge">${s.points_total}</span></div>`).join('')}</div>`
         : '<div class="empty">مفيش نتايج</div>';
     }, 260);
@@ -453,7 +560,7 @@ function studentSheet(st) {
       <div class="field"><label>الاسم</label><input class="input" name="name" required value="${esc(st ? st.name : '')}"></div>
       <div class="row2">
         <div class="field"><label>الكود</label><input class="input" name="code" value="${esc(st ? st.code || '' : '')}"></div>
-        <div class="field"><label>المسار</label><select class="input" name="track_id">
+        <div class="field"><label>الفصل</label><select class="input" name="track_id">
           ${tracks.map(t => `<option value="${t.id}" ${st && st.track_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
         </select></div>
       </div>
@@ -462,7 +569,7 @@ function studentSheet(st) {
         <div class="field"><label>ولي الأمر</label><input class="input" name="guardian_phone" value="${esc(st ? st.guardian_phone || '' : '')}"></div>
       </div>
       <div class="field"><label>ملاحظات</label><textarea class="input" name="notes">${esc(st ? st.notes || '' : '')}</textarea></div>
-      ${st ? `<label class="check"><input type="checkbox" name="active" ${st.active ? 'checked' : ''}><span class="lbl">الطالب موجود في المسار</span></label>` : ''}
+      ${st ? `<label class="check"><input type="checkbox" name="active" ${st.active ? 'checked' : ''}><span class="lbl">الطالب موجود في الفصل</span></label>` : ''}
       <div class="pill-row mt">
         <button class="btn btn-gold" type="submit">حفظ</button>
         <button class="btn btn-ghost" type="button" data-close="1">إلغاء</button>
@@ -509,7 +616,7 @@ routes.student = async (parts) => {
     ${has('students.edit') ? '<button class="btn btn-sm btn-soft" id="edit-student">تعديل البيانات</button>' : ''}
   </div>
   <section class="hero mt">
-    <div class="eyebrow">${esc(s.track_name || 'بدون مسار')}</div>
+    <div class="eyebrow">${esc(s.track_name || 'بدون فصل')}</div>
     <h1>${esc(s.name)}</h1>
     <p>${s.code ? 'الكود: ' + esc(s.code) : ''} ${s.phone ? ' · ' + esc(s.phone) : ''}</p>
     <div class="stats">
@@ -577,7 +684,7 @@ routes.points = async () => {
     ${top.length ? `<div class="rows">${top.map((s, i) => `
       <div class="row" data-student-row="${s.id}">
         <div class="avatar">${i + 1}</div>
-        <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون مسار')}</div></div>
+        <div class="main"><div class="t">${esc(s.name)}</div><div class="m">${esc(s.track_name || 'بدون فصل')}</div></div>
         <span class="badge">${s.points_total}</span></div>`).join('')}</div>`
       : '<div class="empty">مفيش نقاط لسه</div>'}
   </div>
@@ -627,9 +734,9 @@ document.addEventListener('submit', async (e) => {
    ============================================================ */
 routes.more = async () => {
   const items = [
-    ['#/tracks', 'المسارات', 'حدد مسار سنة رابعة، فصل ١، الأنبا أنطونيوس...', has('tracks.manage')],
-    ['#/staff', 'الخدام', 'أضف خادم وحدد صلاحياته ومساره', has('staff.manage')],
-    ['#/import', 'استيراد من الإكسل', 'بيانات طلاب كل مسار من ملف', has('import')],
+    ['#/tracks', 'الفصول', 'حدد فصل سنة رابعة، فصل ١، الأنبا أنطونيوس...', has('tracks.manage')],
+    ['#/staff', 'الخدام', 'أضف خادم وحدد صلاحياته وفصله', has('staff.manage')],
+    ['#/import', 'استيراد من الإكسل', 'بيانات طلاب كل فصل من ملف', has('import')],
     ['#/reports', 'التقارير', 'نسب الحضور والنقاط', has('reports.view')],
     ['#/audit', 'مراجعة التسجيل', 'مين سجّل الحضور ومين لأ', S.me && S.me.role === 'admin'],
     ['#/settings', 'الإعدادات', 'اسم المدرسة، قواعد النقاط، كلمة السر', true],
@@ -650,22 +757,20 @@ routes.more = async () => {
    ============================================================ */
 routes.tracks = async () => {
   const tracks = await api('api_tracks'); S.tracks = tracks;
-  const byParent = {};
-  tracks.forEach(t => { (byParent[t.parent_id || 0] = byParent[t.parent_id || 0] || []).push(t); });
-  const renderTree = (parent, depth) => (byParent[parent] || []).map(t => `
-    <div class="row" style="padding-right:${depth * 18}px">
+  const renderTree = () => tracks.map(t => `
+    <div class="row">
       <div class="avatar">${esc(initials(t.name))}</div>
       <div class="main"><div class="t">${esc(t.name)}</div>
-        <div class="m">${t.students_all} طالب${t.students !== t.students_all ? (t.students ? ' (منهم ' + t.students + ' هنا)' : ' في الفروع') : ''} · ${t.meetings} اجتماع${t.servants ? ' · ' + t.servants + ' خادم' : ''}</div></div>
+        <div class="m">${t.students} طالب · ${t.meetings} اجتماع${t.servants ? ' · ' + t.servants + ' خادم' : ''}${t.has_password ? ' · 🔒 بكلمة سر' : ''}</div></div>
       ${has('tracks.manage') ? `<button class="icon-btn" data-track-edit="${t.id}" title="تعديل">✎</button>` : ''}
-    </div>` + renderTree(t.id, depth + 1)).join('');
+    </div>`).join('');
   return `
   <div class="card">
-    <div class="card-title"><h3>المسارات</h3>
-      ${has('tracks.manage') ? '<button class="btn btn-sm btn-soft" id="add-track">＋ مسار</button>' : ''}</div>
-    <div class="small muted">كل مسار فيه طلابه وحضوره ونقاطه لوحده. تقدر تعمل مسار جوه مسار (زي سنة وفصل).</div>
+    <div class="card-title"><h3>الفصول</h3>
+      ${has('tracks.manage') ? '<button class="btn btn-sm btn-soft" id="add-track">＋ فصل</button>' : ''}</div>
+    <div class="small muted">كل فصل فيه طلابه وحضوره ونقاطه لوحده خالص — مفيش فصل جوه فصل، ومفيش حاجة بتتجمّع من فصل لفصل.</div>
     <div class="rule"></div>
-    <div class="track-tree">${tracks.length ? renderTree(0, 0) : '<div class="empty"><span class="big">＋</span>ابدأ بأول مسار</div>'}</div>
+    <div class="track-tree">${tracks.length ? renderTree() : '<div class="empty"><span class="big">＋</span>ابدأ بأول فصل</div>'}</div>
   </div>
   <div class="mt2"></div>`;
 };
@@ -680,17 +785,16 @@ document.addEventListener('click', async (e) => {
 });
 
 function trackSheet(t) {
-  const parents = (S.tracks || []).filter(x => !t || x.id !== t.id);
   openSheet(`
-    <h3>${t ? 'تعديل مسار' : 'مسار جديد'}</h3>
+    <h3>${t ? 'تعديل فصل' : 'فصل جديد'}</h3>
     <form id="track-form">
       <input type="hidden" name="rec_id" value="${t ? t.id : ''}">
-      <div class="field"><label>اسم المسار</label><input class="input" name="name" required value="${esc(t ? t.name : '')}" placeholder="مثال: مسار سنة رابعة"></div>
-      <div class="field"><label>جوه مسار (اختياري)</label><select class="input" name="parent_id">
-        <option value="">— مسار رئيسي —</option>
-        ${parents.map(p => `<option value="${p.id}" ${t && t.parent_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-      </select></div>
+      <div class="field"><label>اسم الفصل</label><input class="input" name="name" required value="${esc(t ? t.name : '')}" placeholder="مثال: فصل سنة رابعة"></div>
       <div class="field"><label>الترتيب</label><input class="input" name="sort_order" type="number" value="${t ? t.sort_order : 0}"></div>
+      <div class="field"><label>كلمة سر الفصل ${t ? (t.has_password ? '(فيه كلمة سر — اكتب جديدة لو عايز تغيّرها)' : '(اختياري)') : '(اختياري)'}</label>
+        <input class="input" name="password" type="text" value="" autocomplete="off" placeholder="${t && t.has_password ? '••••••' : 'مثال: mar5os'}">
+        <div class="hint">الخادم بيدخل بيها الفصل ده. لو غيّرتها، اللي داخل بكلمة السر القديمة يخرج.</div></div>
+      ${t && t.has_password ? '<label class="check"><input type="checkbox" name="clear_password"><span class="lbl">شيل كلمة السر (الفصل يبقى مفتوح لأي خادم متخصص عليه)</span></label>' : ''}
       <div class="pill-row mt">
         <button class="btn btn-gold" type="submit">حفظ</button>
         <button class="btn btn-ghost" type="button" data-close="1">إلغاء</button>
@@ -699,7 +803,7 @@ function trackSheet(t) {
     </form>`);
   const del = $('#del-track');
   if (del) del.onclick = async () => {
-    if (!confirm('تحذف المسار ده؟')) return;
+    if (!confirm('تحذف الفصل ده؟')) return;
     try { await api('api_track_delete', { p_id: t.id }); closeSheet(); toast('اتحذف'); render(); }
     catch (err) { toast(err.message, true); }
   };
@@ -713,8 +817,10 @@ document.addEventListener('submit', async (e) => {
   try {
     await api('api_track_save', {
       p_id: f.get('rec_id') ? Number(f.get('rec_id')) : null, p_name: f.get('name'),
-      p_parent_id: f.get('parent_id') ? Number(f.get('parent_id')) : null,
+      p_parent_id: null,
       p_sort_order: Number(f.get('sort_order') || 0), p_active: true,
+      p_password: (f.get('password') || '').trim() || null,
+      p_clear_password: f.get('clear_password') === 'on',
     });
     closeSheet(); toast('اتحفظ'); render();
   } catch (err) { toast(err.message, true); }
@@ -729,7 +835,7 @@ routes.staff = async () => {
   return `
   <div class="card">
     <div class="card-title"><h3>الخدام</h3><button class="btn btn-sm btn-soft" id="add-staff">＋ خادم</button></div>
-    <div class="small muted">المسؤول هو اللي بيعمل حساب الخادم ويديه صلاحياته ومساراته.</div>
+    <div class="small muted">المسؤول هو اللي بيعمل حساب الخادم ويديه صلاحياته وفصوله.</div>
     <div class="rule"></div>
     <div class="rows">${list.map(s => `
       <div class="row" data-staff-edit="${s.id}">
@@ -772,8 +878,8 @@ function staffSheet(s) {
       <div class="field"><label>الصلاحيات</label>
         ${PERMS.map(([k, label]) => `<label class="check"><input type="checkbox" name="perm" value="${k}" ${perms[k] ? 'checked' : ''}><span class="lbl">${label}</span></label>`).join('')}
       </div>
-      <div class="field"><label>المسارات المسموح له</label>
-        ${tracks.length ? tracks.map(t => `<label class="check"><input type="checkbox" name="track" value="${t.id}" ${(s && (s.track_ids || []).includes(t.id)) ? 'checked' : ''}><span class="lbl">${esc(trackLabel(t))}</span></label>`).join('') : '<div class="small muted">مفيش مسارات</div>'}
+      <div class="field"><label>الفصول المسموح له</label>
+        ${tracks.length ? tracks.map(t => `<label class="check"><input type="checkbox" name="track" value="${t.id}" ${(s && (s.track_ids || []).includes(t.id)) ? 'checked' : ''}><span class="lbl">${esc(trackLabel(t))}</span></label>`).join('') : '<div class="small muted">مفيش فصول</div>'}
       </div>
       ${s ? `<label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}><span class="lbl">الحساب شغّال</span></label>` : ''}
       <div class="pill-row mt"><button class="btn btn-gold" type="submit">حفظ</button>
@@ -815,12 +921,13 @@ const HEADER_HINTS = {
 };
 
 routes.import = async () => {
+  if (!has('import')) return `<div class="card"><div class="empty"><span class="big">!</span>مالكش صلاحية استيراد الطلاب</div></div>`;
   const tracks = await api('api_tracks'); S.tracks = tracks;
-  if (!tracks.length) return `<div class="card"><div class="empty">اعمل مسار الأول</div></div>`;
+  if (!tracks.length) return `<div class="card"><div class="empty">اعمل فصل الأول</div></div>`;
   if (!IMP.trackId) IMP.trackId = tracks[0].id;
   return `
   <div class="card">
-    <div class="card-title"><h3>استيراد طلاب مسار</h3><span class="eyebrow">إكسل</span></div>
+    <div class="card-title"><h3>استيراد طلاب فصل</h3><span class="eyebrow">إكسل</span></div>
     <div class="chips">${tracks.map(t => `<button class="chip ${t.id === IMP.trackId ? 'on' : ''}" data-imp-track="${t.id}">${esc(trackLabel(t))}</button>`).join('')}</div>
     <div class="mt">
       <input type="file" id="imp-file" accept=".xlsx,.xls,.csv" style="display:none">
@@ -916,7 +1023,7 @@ function impMappingHTML() {
     <div class="card-title mt"><h3>معاينة</h3><span class="eyebrow">${mapped.length} طالب جاهز</span></div>
     <table class="tbl"><thead><tr><th>الاسم</th><th>الكود</th><th>تليفون</th><th>نقاط</th></tr></thead>
       <tbody>${mapped.slice(0, 6).map(m => `<tr><td>${esc(m.name || '')}</td><td>${esc(m.code || '')}</td><td>${esc(m.phone || '')}</td><td>${esc(m.points || '')}</td></tr>`).join('')}</tbody></table>
-    <button class="btn btn-gold btn-block mt" id="imp-run" ${mapped.length ? '' : 'disabled'}>استيراد ${mapped.length} طالب في المسار</button>
+    <button class="btn btn-gold btn-block mt" id="imp-run" ${mapped.length ? '' : 'disabled'}>استيراد ${mapped.length} طالب في الفصل</button>
     <div id="imp-result" class="mt"></div>
   </div>`;
 }
@@ -959,7 +1066,7 @@ routes.reports = async () => {
   </div>
   <div class="card mt">
     <div class="card-title"><h3>الاجتماعات</h3><span class="eyebrow">${d.meetings.length}</span></div>
-    ${d.meetings.length ? `<table class="tbl"><thead><tr><th>التاريخ</th><th>المسار</th><th>حاضر</th><th>غائب</th></tr></thead>
+    ${d.meetings.length ? `<table class="tbl"><thead><tr><th>التاريخ</th><th>الفصل</th><th>حاضر</th><th>غائب</th></tr></thead>
       <tbody>${d.meetings.map(m => `<tr><td>${esc(fmtShort(m.meeting_date))}</td><td>${esc(m.track_name)}<div class="m small muted">${esc(typeLabel(m.kind))}</div></td>
         <td>${m.present + m.late}</td><td>${m.absent}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty">مفيش اجتماعات في الفترة دي</div>'}
@@ -1003,7 +1110,7 @@ routes.audit = async () => {
   </div>
   <div class="card mt">
     <div class="card-title"><h3>مين سجّل كل اجتماع</h3><span class="eyebrow">${d.meetings.length}</span></div>
-    ${d.meetings.length ? `<table class="tbl"><thead><tr><th>التاريخ</th><th>المسار</th><th>سجّله</th></tr></thead>
+    ${d.meetings.length ? `<table class="tbl"><thead><tr><th>التاريخ</th><th>الفصل</th><th>سجّله</th></tr></thead>
       <tbody>${d.meetings.map(m => `<tr><td>${esc(fmtShort(m.meeting_date))}</td><td>${esc(m.track_name)}</td>
         <td>${esc(m.recorded_by || '—')}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty">مفيش تسجيلات</div>'}
