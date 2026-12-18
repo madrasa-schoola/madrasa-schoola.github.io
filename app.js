@@ -1078,11 +1078,9 @@ document.addEventListener('change', async (e) => {
         return '';
       });
       if (!IMP.mapping.includes('name')) {
-        // no header row: assume first column is the name
-        const guessName = dataRows.findIndex(r => String(r[0] || '').trim() && isNaN(Number(r[0])));
-        IMP.mapping[0] = 'name';
-        const codeCol = dataRows.findIndex(r => String(r[1] || '').trim() !== '' && String(r[0] || '').trim() !== '');
-        if (cols > 1 && !IMP.mapping.includes('code')) IMP.mapping[1] = 'code';
+        // no header row: map by column position — الاسم | الكود | تليفون | ولي الأمر | نقاط
+        const byPosition = ['name', 'code', 'phone', 'guardian_phone', 'points', 'notes'];
+        IMP.mapping = Array.from({ length: cols }, (_, i) => byPosition[i] || '');
       }
       const body = $('#imp-body');
       if (body) { body.innerHTML = impMappingHTML(); }
