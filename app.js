@@ -1047,14 +1047,18 @@ routes.import = async () => {
 document.addEventListener('click', async (e) => {
   const c = e.target.closest('[data-imp-track]');
   if (c) { IMP.trackId = Number(c.dataset.impTrack); render(); return; }
-  if (e.target.id === 'imp-pick') { $('#imp-file').click(); return; }
+  if (e.target.id === 'imp-pick') {
+    const fi = $('#imp-file');
+    if (fi) { fi.value = ''; fi.click(); }
+    return;
+  }
   if (e.target.id === 'imp-run') runImport();
 });
 
 document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-file') {
     const file = e.target.files[0];
-    if (!file) return;
+    if (!file) { toast('مفيش ملف اتختار', true); return; }
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
@@ -1145,6 +1149,7 @@ async function runImport() {
       ${(out.errors || []).length ? `<div class="small muted mt">${out.errors.slice(0, 5).map(e => 'صف ' + e.row + ': ' + esc(e.message)).join('<br>')}</div>` : ''}
     </div>`;
     toast('خلص الاستيراد');
+    const fi = $('#imp-file'); if (fi) fi.value = '';
   } catch (err) { toast(err.message, true); }
 }
 
