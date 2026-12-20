@@ -546,9 +546,11 @@ async function loadRoster() {
   if (!card) return;
   if (typeof closeScanner === 'function') closeScanner();
   card.innerHTML = '<div class="skeleton"></div>';
+  const wantTrack = ATT.trackId, wantDate = ATT.date, wantKind = ATT.kind;
   try {
-    const out = await api('api_meeting_open', { p_track_id: ATT.trackId, p_date: ATT.date, p_kind: ATT.kind });
-    ATT.meeting = out.meeting; ATT.roster = out.roster || []; ATT.dirty = false; ATT.rosterTrack = ATT.trackId;
+    const out = await api('api_meeting_open', { p_track_id: wantTrack, p_date: wantDate, p_kind: wantKind });
+    if (wantTrack !== ATT.trackId || wantDate !== ATT.date || wantKind !== ATT.kind) return;
+    ATT.meeting = out.meeting; ATT.roster = out.roster || []; ATT.dirty = false; ATT.rosterTrack = wantTrack;
     renderRoster();
   } catch (err) {
     card.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
