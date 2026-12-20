@@ -1150,6 +1150,15 @@ document.addEventListener('change', async (e) => {
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' })
         .filter(r => r.some(c => String(c).trim() !== ''));
       if (!rows.length) return toast('الملف فاضي', true);
+      const wide = Math.max(...rows.map(r => r.filter(c => String(c).trim() !== '').length));
+      if (wide < 2) {
+        IMP.parsed = false; IMP.rows = []; IMP.fileName = ''; IMP.mapping = [];
+        const fi0 = $('#imp-file'); if (fi0) fi0.value = '';
+        const fn0 = $('#imp-file-name'); if (fn0) fn0.textContent = 'xlsx أو xls أو csv';
+        const body0 = $('#imp-body'); if (body0) body0.innerHTML = '';
+        toast('الملف ده مش شكله قايمة طلاب — لازم يكون فيه عمودين على الأقل، زي الاسم والكود أو التليفون أو النقاط.', true);
+        return;
+      }
       IMP.rows = rows; IMP.fileName = file.name; IMP.parsed = true;
       const first = rows[0].map(c => String(c).trim());
       const looksHeader = first.some(c => Object.values(HEADER_HINTS).flat().some(h => c.toLowerCase() === h.toLowerCase() || (c.length < 20 && c.includes(h))));
