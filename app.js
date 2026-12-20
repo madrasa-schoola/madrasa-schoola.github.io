@@ -21,6 +21,8 @@ const fmtDate = (iso) => {
 };
 const fmtShort = (iso) => { if (!iso) return ''; const d = new Date(iso.length > 10 ? iso : iso + 'T00:00:00');
   return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }); };
+const fmtFullDate = (iso) => { if (!iso) return ''; const d = new Date(iso.length > 10 ? iso : iso + 'T00:00:00');
+  return d.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); };
 const initials = (n) => (n || '؟').trim().charAt(0);
 const PERMS = [
   ['students.view', 'عرض الطلاب'], ['students.edit', 'إضافة وتعديل الطلاب'],
@@ -613,7 +615,11 @@ routes.students = async () => {
   return `
   <div class="card">
     <div class="card-title"><h3>الطلاب</h3>
-      ${has('students.edit') ? '<button class="btn btn-sm btn-soft" id="add-student">＋ طالب</button>' : ''}</div>
+      <div class="pill-row">
+        ${has('students.view') ? '<button class="btn btn-sm btn-soft" id="export-students">تصدير إكسل</button>' : ''}
+        ${has('students.edit') ? '<button class="btn btn-sm btn-soft" id="add-student">＋ طالب</button>' : ''}
+      </div>
+    </div>
     <input class="input" id="stu-search" placeholder="دور بالاسم أو الكود أو التليفون" value="${esc(STU.q)}">
     <div class="chips mt">${[{ id: 0, name: 'الكل' }, ...tracks].map(t => `<button class="chip ${STU.trackId === t.id ? 'on' : ''}" data-stu-track="${t.id}">${esc(t.id ? trackLabel(t) : t.name)}</button>`).join('')}</div>
   </div>
@@ -631,12 +637,69 @@ routes.students = async () => {
 };
 
 document.addEventListener('click', (e) => {
+  if (e.target.closest('#export-students')) { exportStudents(); return; }
   const c = e.target.closest('[data-stu-track]');
   if (c) { STU.trackId = Number(c.dataset.stuTrack); render(); return; }
   const r = e.target.closest('[data-student-row]');
   if (r) { location.hash = '#/student/' + r.dataset.studentRow; return; }
   if (e.target.id === 'add-student') studentSheet(null);
 });
+
+const STUDENT_EXPORT_HEADERS = [
+  'رقم الطالب', 'الاسم', 'الكود', 'الفصل', 'تليفون', 'ولي الأمر', 'ملاحظات', 'الحالة', 'النقاط',
+  'عدد الحضور', 'حضور القداس', 'تأخر القداس', 'غياب القداس', 'إذن القداس',
+  'حضور الطابور', 'تأخر الطابور', 'غياب الطابور', 'إذن الطابور',
+  'حضور الحصة', 'تأخر الحصة', 'غياب الحصة', 'إذن الحصة', 'آخر تسجيل حضور', 'تاريخ التسجيل'
+];
+function buildStudentExportRows(list) {
+  return list.map(s => {
+    const counts = s.attendance_counts || {};
+    const count = (kind, status) => Number((counts[kind] || {})[status] || 0);
+    return {
+      'رقم الطالب': Number(s.id),
+      'الاسم': s.name || '',
+      'الكود': s.code || '',
+      'الفصل': s.track_name || 'بدون فصل',
+      'تليفون': s.phone || '',
+      'ولي الأمر': s.guardian_phone || '',
+      'ملاحظات': s.notes || '',
+      'الحالة': s.active ? 'نشط' : 'موقوف',
+      'النقاط': Number(s.points_total || 0),
+      'عدد الحضور': Number(s.attendance_count || 0),
+      'حضور القداس': count('mass', 'present'),
+      'تأخر القداس': count('mass', 'late'),
+      'غياب القداس': count('mass', 'absent'),
+      'إذن القداس': count('mass', 'excused'),
+      'حضور الطابور': count('assembly', 'present'),
+      'تأخر الطابور': count('assembly', 'late'),
+      'غياب الطابور': count('assembly', 'absent'),
+      'إذن الطابور': count('assembly', 'excused'),
+      'حضور الحصة': count('class', 'present'),
+      'تأخر الحصة': count('class', 'late'),
+      'غياب الحصة': count('class', 'absent'),
+      'إذن الحصة': count('class', 'excused'),
+      'آخر تسجيل حضور': s.last_attendance_date || '',
+      'تاريخ التسجيل': s.created_at ? String(s.created_at).slice(0, 10) : ''
+    };
+  });
+}
+async function exportStudents() {
+  const button = $('#export-students');
+  if (button) button.disabled = true;
+  try {
+    const list = await api('api_students', { p_track_id: STU.trackId || null, p_q: STU.q || null, p_include_inactive: true });
+    if (!list.length) { toast('مفيش طلاب للتصدير', true); return; }
+    const sheet = XLSX.utils.json_to_sheet(buildStudentExportRows(list), { header: STUDENT_EXPORT_HEADERS });
+    sheet['!cols'] = STUDENT_EXPORT_HEADERS.map(h => ({ wch: Math.max(14, Math.min(28, h.length + 6)) }));
+    sheet['!autofilter'] = { ref: sheet['!ref'] };
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'الطلاب');
+    XLSX.writeFile(book, `طلاب-${todayISO()}.xlsx`, { bookType: 'xlsx', compression: true, cellDates: true });
+    toast('اتصدر ملف إكسل');
+  } catch (err) { toast('مش قادر أصدّر: ' + err.message, true); }
+  finally { if (button) button.disabled = false; }
+}
+
 let searchTimer;
 document.addEventListener('input', (e) => {
   if (e.target.id === 'stu-search') {
@@ -714,6 +777,7 @@ routes.student = async (parts) => {
   };
   const allTotal = TYPES.reduce((a, t) => a + tally(t.key).total, 0);
   const allPct = allTotal ? Math.round(TYPES.reduce((a, t) => a + (tally(t.key).o.present || 0) + (tally(t.key).o.late || 0), 0) * 100 / allTotal) : 0;
+  const lastAttendance = d.attendance.length ? d.attendance[0].meeting_date : null;
   const labels = { present: 'حاضر', late: 'متأخر', absent: 'غائب', excused: 'إذن' };
   return `
   <div class="pill-row">
@@ -727,8 +791,17 @@ routes.student = async (parts) => {
     <div class="stats">
       <div class="stat"><div class="k">النقاط</div><div class="v num">${s.points_total}</div></div>
       <div class="stat"><div class="k">نسبة الحضور</div><div class="v num">${allPct}%</div><div class="s">${allTotal} تسجيل</div></div>
+      <div class="stat"><div class="k">آخر تسجيل حضور</div><div class="v">${lastAttendance ? esc(fmtFullDate(lastAttendance)) : '—'}</div></div>
     </div>
   </section>
+  <div class="card mt">
+    <div class="card-title"><h3>بيانات الطالب</h3><span class="badge ${s.active ? 'ok' : 'bad'}">${s.active ? 'نشط' : 'موقوف'}</span></div>
+    <div class="rows">
+      <div class="row"><div class="main"><div class="t">ولي الأمر</div><div class="m">${esc(s.guardian_phone || '—')}</div></div></div>
+      <div class="row"><div class="main"><div class="t">ملاحظات</div><div class="m">${esc(s.notes || '—')}</div></div></div>
+      <div class="row"><div class="main"><div class="t">تاريخ التسجيل</div><div class="m">${esc(fmtFullDate(s.created_at) || '—')}</div></div></div>
+    </div>
+  </div>
   <div class="card mt">
     <div class="card-title"><h3>ملخص الحضور</h3>
       ${has('points.give') ? '<button class="btn btn-sm btn-soft" id="give-points">＋ نقاط</button>' : ''}</div>
@@ -744,14 +817,14 @@ routes.student = async (parts) => {
     <div class="card-title"><h3>سجل النقاط</h3><span class="eyebrow">${d.points.length}</span></div>
     ${d.points.length ? `<div class="rows">${d.points.map(p => `
       <div class="row"><div class="main"><div class="t">${esc(p.reason || 'تعديل نقاط')}</div>
-        <div class="m">${esc(fmtShort(p.created_at))}</div></div>
+        <div class="m">${esc(p.kind ? typeLabel(p.kind) : 'تعديل نقاط')} · ${esc(fmtFullDate(p.created_at))}</div></div>
         <span class="badge ${p.delta > 0 ? 'ok' : 'bad'}">${p.delta > 0 ? '+' : ''}${p.delta}</span></div>`).join('')}</div>`
       : '<div class="empty">مفيش نقاط لسه</div>'}
   </div>
   <div class="card mt">
     <div class="card-title"><h3>سجل الحضور</h3><span class="eyebrow">${d.attendance.length}</span></div>
     ${d.attendance.length ? `<div class="rows">${d.attendance.map(a => `
-      <div class="row"><div class="main"><div class="t">${esc(typeLabel(a.kind))} — ${esc(fmtShort(a.meeting_date))}</div></div>
+      <div class="row"><div class="main"><div class="t">${esc(typeLabel(a.kind))} — ${esc(fmtFullDate(a.meeting_date))}</div><div class="m">${Number(a.points || 0)} نقطة</div></div>
         <span class="badge ${a.status === 'present' ? 'ok' : a.status === 'absent' ? 'bad' : a.status === 'excused' ? 'info' : ''}">${labels[a.status] || a.status}</span></div>`).join('')}</div>`
       : '<div class="empty">مفيش حضور لسه</div>'}
   </div>
