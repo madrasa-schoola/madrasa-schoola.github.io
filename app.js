@@ -659,6 +659,8 @@ function scanSay(msg, kind) {
 function scanLog(name, state, bad) {
   const box = document.getElementById('scan-log');
   if (!box) return;
+  const top = SCAN.log[0];
+  if (top && top.name === name && top.state === state && !!top.bad === !!bad) return;
   SCAN.log.unshift({ name, state, bad: !!bad });
   SCAN.log = SCAN.log.slice(0, 6);
   box.innerHTML = SCAN.log.map(l => `<div class="scan-row ${l.bad ? 'bad' : ''}">
@@ -752,7 +754,7 @@ async function handleScan(text) {
   const row = findRosterRow(raw);
   if (!row) { await refuseCard(raw); return; }
   const now = Date.now();
-  if (SCAN.last[row.student_id] && now - SCAN.last[row.student_id] < 2500) return;
+  if (SCAN.last[row.student_id] && now - SCAN.last[row.student_id] < 4000) return;
   SCAN.last[row.student_id] = now;
   if (row.status === 'present') {
     scanSay(row.name + ' — متسجّل حاضر قبل كده', 'warn');
