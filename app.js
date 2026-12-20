@@ -779,15 +779,19 @@ async function refuseCard(text) {
   const now = Date.now();
   if (SCAN.last['t:' + key] && now - SCAN.last['t:' + key] < 2500) return;
   SCAN.last['t:' + key] = now;
-  let other = null;
+  let matches = [];
   try {
     const list = await api('api_students', { p_q: text });
-    other = (list || []).find(x => String(x.code || '').trim().toLowerCase() === key || '#' + x.id === text) || null;
-  } catch (e) { other = null; }
-  if (other && Number(other.track_id) !== Number(ATT.trackId)) {
-    scanSay('الكارت ده بتاع ' + other.name + ' من فصل «' + (other.track_name || '') + '» — مش فصلك، متسجّلش.', 'err');
-  } else if (other) {
-    scanSay(other.name + ' مش في الفصل المفتوح ده.', 'err');
+    matches = (list || []).filter(x => String(x.code || '').trim().toLowerCase() === key || '#' + x.id === text);
+  } catch (e) { matches = []; }
+  const otherTracks = Array.from(new Set(matches
+    .filter(x => Number(x.track_id) !== Number(ATT.trackId))
+    .map(x => x.track_name).filter(Boolean)));
+  if (otherTracks.length) {
+    scanSay('الكارت ده مش في الفصل المفتوح — الكود مسجّل في ' +
+      (otherTracks.length === 1 ? 'فصل «' + otherTracks[0] + '»' : 'فصول تانية') + '. سجّله من فصله.', 'err');
+  } else if (matches.length) {
+    scanSay('الطالب ده مش ظاهر في الفصل المفتوح — يمكن يكون موقوف. راجعه من صفحة الطلاب.', 'err');
   } else if (S.me && S.me.role === 'admin') {
     scanSay('الكود «' + text + '» مش معروف في المدرسة — اتأكد إنه كارت من كروت المدرسة.', 'err');
   } else {
