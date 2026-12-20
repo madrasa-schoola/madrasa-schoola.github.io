@@ -334,7 +334,7 @@ async function servantHome() {
 /* ============================================================
    attendance
    ============================================================ */
-const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meeting: null, dirty: false };
+const ATT = { trackId: null, date: todayISO(), kind: 'class', roster: [], meeting: null, dirty: false, rosterTrack: null };
 
 /* ---------- the servant door: pick a فصل, its password, your name ---------- */
 let DOOR_TYPED = false, DOOR_NAME = '';
@@ -548,7 +548,7 @@ async function loadRoster() {
   card.innerHTML = '<div class="skeleton"></div>';
   try {
     const out = await api('api_meeting_open', { p_track_id: ATT.trackId, p_date: ATT.date, p_kind: ATT.kind });
-    ATT.meeting = out.meeting; ATT.roster = out.roster || []; ATT.dirty = false;
+    ATT.meeting = out.meeting; ATT.roster = out.roster || []; ATT.dirty = false; ATT.rosterTrack = ATT.trackId;
     renderRoster();
   } catch (err) {
     card.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
@@ -666,6 +666,9 @@ function scanLog(name, state, bad) {
 }
 
 async function openScanner() {
+  if (ATT.rosterTrack !== ATT.trackId || !ATT.meeting) {
+    try { await loadRoster(); } catch (e) {}
+  }
   if (!ATT.meeting || !(ATT.roster || []).length) { toast('افتح الفصل الأول وبعدين امسح', true); return; }
   if (document.getElementById('scan-back')) return;
   document.body.insertAdjacentHTML('beforeend', scannerOverlayHTML());
@@ -771,6 +774,9 @@ async function handleScan(text) {
 
 async function refuseCard(text) {
   const key = text.toLowerCase();
+  const now = Date.now();
+  if (SCAN.last['t:' + key] && now - SCAN.last['t:' + key] < 2500) return;
+  SCAN.last['t:' + key] = now;
   let other = null;
   try {
     const list = await api('api_students', { p_q: text });
@@ -905,7 +911,7 @@ function printCards(students, title) {
     <div class="psheet">
       <div class="phead">
         <div class="ptitle">${esc(S.settings.name || 'مدرسة سكولا')} — كروت حضور QR</div>
-        <div class="psub">${esc(title || '')} · ${list.length} كارت · ${esc(fmtShort(todayISO()))}</div>
+        <div class="psub">${esc(title || '')} · عدد الكروت: ${list.length} · ${esc(fmtShort(todayISO()))}</div>
       </div>
       <div class="pgrid">${list.map(s => `
         <div class="pcard">
