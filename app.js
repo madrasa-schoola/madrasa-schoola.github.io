@@ -40,7 +40,8 @@ const trackLabel = (t) => (t ? t.name : '');
 const has = (perm) => S.me && (S.me.role === 'admin' || !!(S.me.perms && S.me.perms[perm]));
 
 /* ---------- QR (بيتولّد في المتصفح، من غير أي خدمة برّه) ---------- */
-const studentQrText = (s) => {
+const studentQrText = (s) => 'SKOLA:' + (s && s.id);
+const studentHumanCode = (s) => {
   const code = String((s && s.code) || '').trim();
   return code || ('#' + (s && s.id));
 };
@@ -736,23 +737,27 @@ function scanTick() {
   SCAN.timer = setTimeout(scanTick, 140);
 }
 
-function findRosterRow(text) {
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  if (raw.charAt(0) === '#') {
-    const id = Number(raw.slice(1));
-    const byId = (ATT.roster || []).find(r => Number(r.student_id) === id);
-    if (byId) return byId;
-  }
-  const key = raw.toLowerCase();
-  return (ATT.roster || []).find(r => String(r.code || '').trim().toLowerCase() === key) || null;
-}
-
 async function handleScan(text) {
   const raw = String(text || '').trim();
   if (!raw) return;
-  const row = findRosterRow(raw);
-  if (!row) { await refuseCard(raw); return; }
+  const idMatch = raw.match(/^SKOLA:(\d+)$/i);
+  let row = null;
+  if (idMatch) {
+    const sid = Number(idMatch[1]);
+    row = (ATT.roster || []).find(r => Number(r.student_id) === sid) || null;
+    if (!row) { await refuseStudentId(sid); return; }
+  } else {
+    // كارت قديم بكود بس — بنحلّه جوه الفصل المفتوح لوحده
+    const key = raw.toLowerCase();
+    const hits = (ATT.roster || []).filter(r => String(r.code || '').trim().toLowerCase() === key);
+    if (hits.length > 1) {
+      scanSay('فيه أكتر من طالب في الفصل بنفس الكود «' + raw + '» — سجّلهم يدوي عشان منغلطش.', 'err');
+      scanLog(raw, 'كود مكرر', true);
+      return;
+    }
+    if (!hits.length) { refuseLegacyCode(raw); return; }
+    row = hits[0];
+  }
   const now = Date.now();
   if (SCAN.last[row.student_id] && now - SCAN.last[row.student_id] < 4000) return;
   SCAN.last[row.student_id] = now;
@@ -776,29 +781,30 @@ async function handleScan(text) {
   }
 }
 
-async function refuseCard(text) {
-  const key = text.toLowerCase();
+async function refuseStudentId(sid) {
   const now = Date.now();
-  if (SCAN.last['t:' + key] && now - SCAN.last['t:' + key] < 2500) return;
-  SCAN.last['t:' + key] = now;
-  let matches = [];
-  try {
-    const list = await api('api_students', { p_q: text });
-    matches = (list || []).filter(x => String(x.code || '').trim().toLowerCase() === key || '#' + x.id === text);
-  } catch (e) { matches = []; }
-  const otherTracks = Array.from(new Set(matches
-    .filter(x => Number(x.track_id) !== Number(ATT.trackId))
-    .map(x => x.track_name).filter(Boolean)));
-  if (otherTracks.length) {
-    scanSay('الكارت ده مش في الفصل المفتوح — الكود مسجّل في ' +
-      (otherTracks.length === 1 ? 'فصل «' + otherTracks[0] + '»' : 'فصول تانية') + '. سجّله من فصله.', 'err');
-  } else if (matches.length) {
-    scanSay('الطالب ده مش ظاهر في الفصل المفتوح — يمكن يكون موقوف. راجعه من صفحة الطلاب.', 'err');
-  } else if (S.me && S.me.role === 'admin') {
-    scanSay('الكود «' + text + '» مش معروف في المدرسة — اتأكد إنه كارت من كروت المدرسة.', 'err');
+  if (SCAN.last['i:' + sid] && now - SCAN.last['i:' + sid] < 4000) return;
+  SCAN.last['i:' + sid] = now;
+  let st = null, err = null;
+  try { const d = await api('api_student', { p_id: sid }); st = d && d.student; } catch (e) { err = e; }
+  if (st && Number(st.track_id) !== Number(ATT.trackId)) {
+    scanSay('الكارت ده بتاع ' + st.name + ' من فصل «' + (st.track_name || '') + '» — مش الفصل المفتوح. سجّله من فصله.', 'err');
+  } else if (st) {
+    scanSay(st.name + ' مش ظاهر في الفصل المفتوح — يمكن يكون موقوف. راجعه من صفحة الطلاب.', 'err');
+  } else if (err && /مش موجود/.test(err.message || '')) {
+    scanSay('الكارت ده مش تبع المدرسة — الطالب رقم ' + sid + ' مش موجود.', 'err');
   } else {
-    scanSay('الكارت ده مش في فصلك — لو بتاع فصل تاني سجّله من فصله.', 'err');
+    scanSay('الكارت ده مش في فصلك — سجّله من فصله.', 'err');
   }
+  scanLog('طالب #' + sid, 'مرفوض', true);
+}
+
+function refuseLegacyCode(text) {
+  const now = Date.now();
+  const key = 'c:' + text.toLowerCase();
+  if (SCAN.last[key] && now - SCAN.last[key] < 4000) return;
+  SCAN.last[key] = now;
+  scanSay('الكود «' + text + '» مش في الفصل المفتوح. لو الكارت قديم، اطبع كارت جديد من صفحة الطلاب.', 'err');
   scanLog(text, 'مرفوض', true);
 }
 
@@ -926,7 +932,7 @@ function printCards(students, title) {
           <div class="pqr">${qrSvgTag(studentQrText(s), 3, 1)}</div>
           <div class="pinfo">
             <div class="pname">${esc(s.name)}</div>
-            <div class="pcode">${esc(studentQrText(s))}</div>
+            <div class="pcode">${esc(studentHumanCode(s))}</div>
             <div class="pclass">${esc(s.track_name || '')}</div>
           </div>
         </div>`).join('')}</div>
@@ -1046,8 +1052,9 @@ routes.student = async (parts) => {
     <div class="qr-row">
       <div class="qr-mini">${qrSvgTag(studentQrText(s), 4, 1)}</div>
       <div class="qr-meta">
-        <div class="small muted">الكارت ده هو نفسه اللي بيطبع ويتمسح بالكاميرا. الكود اللي جواه:</div>
-        <div class="mt" style="font-weight:800;font-size:18px;direction:ltr;text-align:right">${esc(studentQrText(s))}</div>
+        <div class="small muted">الكارت ده هو نفسه اللي بيطبع ويتمسح بالكاميرا. جواه رقم الطالب في المدرسة، والكود اللي بيتكتب تحت اسمه:</div>
+        <div class="mt" style="font-weight:800;font-size:18px;direction:ltr;text-align:right">${esc(s.code || '—')}</div>
+        <div class="small muted" style="direction:ltr;text-align:right">${esc(studentQrText(s))}</div>
         <button class="btn btn-sm btn-soft mt" id="print-one-card-2">اطبع الكارت</button>
       </div>
     </div>
