@@ -39,6 +39,21 @@ const typeLabel = (k) => (TYPES.find(t => t.key === k) || {}).label || k;
 const trackLabel = (t) => (t ? t.name : '');
 const has = (perm) => S.me && (S.me.role === 'admin' || !!(S.me.perms && S.me.perms[perm]));
 
+/* ---------- QR (بيتولّد في المتصفح، من غير أي خدمة برّه) ---------- */
+const studentQrText = (s) => {
+  const code = String((s && s.code) || '').trim();
+  return code || ('#' + (s && s.id));
+};
+function qrSvgTag(text, cellSize, margin) {
+  if (typeof qrcode !== 'function') return '';
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(String(text == null ? '' : text));
+    qr.make();
+    return qr.createSvgTag({ cellSize: cellSize || 4, margin: margin == null ? 2 : margin, scalable: true });
+  } catch (e) { return ''; }
+}
+
 function toast(msg, isErr) {
   const t = $('#toast');
   t.textContent = msg;
@@ -512,7 +527,11 @@ routes.attendance = async () => {
 function attendanceBody(tracks) {
   return `
   <div class="card">
-    <div class="card-title"><h3>تسجيل الحضور</h3><span class="eyebrow">${esc(fmtShort(ATT.date))}</span></div>
+    <div class="card-title"><h3>تسجيل الحضور</h3>
+      <div class="pill-row">
+        <button class="btn btn-sm btn-gold" id="open-scan">▣ مسح QR</button>
+        <span class="eyebrow">${esc(fmtShort(ATT.date))}</span>
+      </div></div>
     <div class="chips">${tracks.map(t => `<button class="chip ${t.id === ATT.trackId ? 'on' : ''}" data-track="${t.id}">${esc(trackLabel(t))}${t.locked ? ' 🔒' : ''}</button>`).join('')}</div>
     <div class="rule"></div>
     <div class="chips">${TYPES.map(t => `<button class="chip ${t.key === ATT.kind ? 'on' : ''}" data-att-kind="${t.key}">${esc(t.label)}</button>`).join('')}</div>
@@ -525,6 +544,7 @@ function attendanceBody(tracks) {
 async function loadRoster() {
   const card = $('#roster-card');
   if (!card) return;
+  if (typeof closeScanner === 'function') closeScanner();
   card.innerHTML = '<div class="skeleton"></div>';
   try {
     const out = await api('api_meeting_open', { p_track_id: ATT.trackId, p_date: ATT.date, p_kind: ATT.kind });
@@ -601,6 +621,179 @@ document.addEventListener('change', (e) => {
 });
 
 /* ============================================================
+   مسح QR بالكاميرا — بيسجّل «حاضر» للفصل المفتوح
+   ============================================================ */
+const SCAN = { stream: null, timer: null, running: false, busy: false, last: {}, log: [], canvas: null };
+
+function scannerOverlayHTML() {
+  const track = (S.tracks || []).find(t => t.id === ATT.trackId);
+  return `
+  <div class="scan-back" id="scan-back">
+    <div class="scan-panel">
+      <div class="scan-top">
+        <div>
+          <div class="scan-title">مسح كارت QR</div>
+          <div class="scan-sub">${esc(track ? track.name : '')} · ${esc(typeLabel(ATT.kind))} · ${esc(fmtShort(ATT.date))}</div>
+        </div>
+        <button class="icon-btn" id="scan-close" title="إغلاق">✕</button>
+      </div>
+      <div class="scan-video-wrap">
+        <video id="scan-video" playsinline muted autoplay></video>
+        <div class="scan-frame"></div>
+      </div>
+      <div class="scan-status" id="scan-status">بفتح الكاميرا…</div>
+      <div class="scan-log" id="scan-log"></div>
+      <div class="scan-foot">التسجيل اليدوي زي ما هو تحت. الكاميرا بتسجّل «حاضر» أول ما تقرا كارت، وبتفضل مفتوحة للي بعده.</div>
+    </div>
+  </div>`;
+}
+
+function scanSay(msg, kind) {
+  const el = document.getElementById('scan-status');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'scan-status' + (kind ? ' ' + kind : '');
+}
+function scanLog(name, state, bad) {
+  const box = document.getElementById('scan-log');
+  if (!box) return;
+  SCAN.log.unshift({ name, state, bad: !!bad });
+  SCAN.log = SCAN.log.slice(0, 6);
+  box.innerHTML = SCAN.log.map(l => `<div class="scan-row ${l.bad ? 'bad' : ''}">
+    <span class="scan-dot">${l.bad ? '✕' : '✓'}</span>
+    <span class="scan-nm">${esc(l.name)}</span>
+    <span class="scan-st">${esc(l.state)}</span></div>`).join('');
+}
+
+async function openScanner() {
+  if (!ATT.meeting || !(ATT.roster || []).length) { toast('افتح الفصل الأول وبعدين امسح', true); return; }
+  if (document.getElementById('scan-back')) return;
+  document.body.insertAdjacentHTML('beforeend', scannerOverlayHTML());
+  document.getElementById('scan-close').onclick = closeScanner;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    scanSay('المتصفح مش بيسيب الكاميرا تفتح من هنا — الموقع لازم يتفتح على https. التسجيل اليدوي شغال عادي.', 'err');
+    return;
+  }
+  try {
+    SCAN.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  } catch (err) {
+    const name = (err && err.name) || '';
+    if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+      scanSay('مفيش إذن للكاميرا. اسمح بالكاميرا من إعدادات المتصفح وجرّب تاني — أو سجّل يدوي زي العادي.', 'err');
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+      scanSay('مفيش كاميرا متاحة على الجهاز ده. سجّل يدوي زي العادي، وكل حاجة شغالة.', 'err');
+    } else {
+      scanSay('مش قادر أفتح الكاميرا. سجّل يدوي زي العادي، وكل حاجة شغالة.', 'err');
+    }
+    return;
+  }
+  const video = document.getElementById('scan-video');
+  if (!video) { closeScanner(); return; }
+  video.srcObject = SCAN.stream;
+  try { await video.play(); } catch (e) {}
+  scanSay('وجّه الكاميرا على كارت الطالب…');
+  SCAN.running = true;
+  scanTick();
+}
+
+function closeScanner() {
+  SCAN.running = false;
+  if (SCAN.timer) { clearTimeout(SCAN.timer); SCAN.timer = null; }
+  if (SCAN.stream) { try { SCAN.stream.getTracks().forEach(t => t.stop()); } catch (e) {} SCAN.stream = null; }
+  const back = document.getElementById('scan-back');
+  if (back) back.remove();
+}
+
+function scanTick() {
+  if (!SCAN.running) return;
+  const video = document.getElementById('scan-video');
+  if (!video) { SCAN.running = false; return; }
+  if (video.readyState >= 2 && video.videoWidth && typeof jsQR === 'function') {
+    if (!SCAN.canvas) SCAN.canvas = document.createElement('canvas');
+    const canvas = SCAN.canvas;
+    const w = Math.min(720, video.videoWidth);
+    const h = Math.max(1, Math.round(video.videoHeight * (w / video.videoWidth)));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    try { ctx.drawImage(video, 0, 0, w, h); } catch (e) {}
+    if (!SCAN.busy) {
+      let found = null;
+      try {
+        const img = ctx.getImageData(0, 0, w, h);
+        const hit = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (hit && hit.data) found = hit.data;
+      } catch (e) {}
+      if (found) { SCAN.busy = true; handleScan(found).catch(() => {}).then(() => { SCAN.busy = false; }); }
+    }
+  }
+  SCAN.timer = setTimeout(scanTick, 140);
+}
+
+function findRosterRow(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  if (raw.charAt(0) === '#') {
+    const id = Number(raw.slice(1));
+    const byId = (ATT.roster || []).find(r => Number(r.student_id) === id);
+    if (byId) return byId;
+  }
+  const key = raw.toLowerCase();
+  return (ATT.roster || []).find(r => String(r.code || '').trim().toLowerCase() === key) || null;
+}
+
+async function handleScan(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return;
+  const row = findRosterRow(raw);
+  if (!row) { await refuseCard(raw); return; }
+  const now = Date.now();
+  if (SCAN.last[row.student_id] && now - SCAN.last[row.student_id] < 2500) return;
+  SCAN.last[row.student_id] = now;
+  if (row.status === 'present') {
+    scanSay(row.name + ' — متسجّل حاضر قبل كده', 'warn');
+    scanLog(row.name, 'سبق تسجيله');
+    return;
+  }
+  const before = row.status;
+  row.status = 'present';
+  renderRoster();
+  scanSay(row.name + ' — حاضر ✓', 'ok');
+  try {
+    await api('api_attendance_save', { p_meeting_id: ATT.meeting.id, p_rows: [{ student_id: row.student_id, status: 'present' }] });
+    scanLog(row.name, 'حاضر');
+    if (navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
+  } catch (err) {
+    row.status = before || null;
+    renderRoster();
+    scanSay(err.message || 'مش قادر أسجّل الحضور', 'err');
+  }
+}
+
+async function refuseCard(text) {
+  const key = text.toLowerCase();
+  let other = null;
+  try {
+    const list = await api('api_students', { p_q: text });
+    other = (list || []).find(x => String(x.code || '').trim().toLowerCase() === key || '#' + x.id === text) || null;
+  } catch (e) { other = null; }
+  if (other && Number(other.track_id) !== Number(ATT.trackId)) {
+    scanSay('الكارت ده بتاع ' + other.name + ' من فصل «' + (other.track_name || '') + '» — مش فصلك، متسجّلش.', 'err');
+  } else if (other) {
+    scanSay(other.name + ' مش في الفصل المفتوح ده.', 'err');
+  } else if (S.me && S.me.role === 'admin') {
+    scanSay('الكود «' + text + '» مش معروف في المدرسة — اتأكد إنه كارت من كروت المدرسة.', 'err');
+  } else {
+    scanSay('الكارت ده مش في فصلك — لو بتاع فصل تاني سجّله من فصله.', 'err');
+  }
+  scanLog(text, 'مرفوض', true);
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#open-scan')) { openScanner(); return; }
+  if (e.target.closest('#scan-close')) { closeScanner(); return; }
+});
+
+/* ============================================================
    students
    ============================================================ */
 const STU = { trackId: 0, q: '' };
@@ -616,6 +809,7 @@ routes.students = async () => {
   <div class="card">
     <div class="card-title"><h3>الطلاب</h3>
       <div class="pill-row">
+        <button class="btn btn-sm btn-soft" id="print-cards">كروت QR</button>
         ${has('students.view') ? '<button class="btn btn-sm btn-soft" id="export-students">تصدير إكسل</button>' : ''}
         ${has('students.edit') ? '<button class="btn btn-sm btn-soft" id="add-student">＋ طالب</button>' : ''}
       </div>
@@ -638,6 +832,7 @@ routes.students = async () => {
 
 document.addEventListener('click', (e) => {
   if (e.target.closest('#export-students')) { exportStudents(); return; }
+  if (e.target.closest('#print-cards')) { printClassCards(); return; }
   const c = e.target.closest('[data-stu-track]');
   if (c) { STU.trackId = Number(c.dataset.stuTrack); render(); return; }
   const r = e.target.closest('[data-student-row]');
@@ -698,6 +893,43 @@ async function exportStudents() {
     toast('اتصدر ملف إكسل');
   } catch (err) { toast('مش قادر أصدّر: ' + err.message, true); }
   finally { if (button) button.disabled = false; }
+}
+
+/* ---------- كروت QR للطباعة ---------- */
+function printCards(students, title) {
+  const root = document.getElementById('print-root');
+  if (!root) return;
+  const list = (students || []).filter(Boolean);
+  if (!list.length) { toast('مفيش طلاب للطباعة', true); return; }
+  root.innerHTML = `
+    <div class="psheet">
+      <div class="phead">
+        <div class="ptitle">${esc(S.settings.name || 'مدرسة سكولا')} — كروت حضور QR</div>
+        <div class="psub">${esc(title || '')} · ${list.length} كارت · ${esc(fmtShort(todayISO()))}</div>
+      </div>
+      <div class="pgrid">${list.map(s => `
+        <div class="pcard">
+          <div class="pqr">${qrSvgTag(studentQrText(s), 3, 1)}</div>
+          <div class="pinfo">
+            <div class="pname">${esc(s.name)}</div>
+            <div class="pcode">${esc(studentQrText(s))}</div>
+            <div class="pclass">${esc(s.track_name || '')}</div>
+          </div>
+        </div>`).join('')}</div>
+      <div class="pfoot">كارت لكل طالب — يتقصّ على الخط المتقطع · يُمسح من شاشة الحضور بزر «مسح QR»</div>
+    </div>`;
+  setTimeout(() => { try { window.print(); } catch (e) {} }, 80);
+}
+
+async function printClassCards() {
+  const btn = $('#print-cards');
+  if (btn) btn.disabled = true;
+  try {
+    const list = await api('api_students', { p_track_id: STU.trackId || null, p_q: STU.q || null });
+    const track = (S.tracks || []).find(t => t.id === STU.trackId);
+    printCards(list, track ? track.name : 'كل الفصول');
+  } catch (err) { toast(err.message, true); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 let searchTimer;
@@ -782,6 +1014,7 @@ routes.student = async (parts) => {
   return `
   <div class="pill-row">
     <button class="btn btn-sm btn-ghost" data-go="#/students">→ رجوع للطلاب</button>
+    <button class="btn btn-sm btn-soft" id="print-one-card">كارت QR</button>
     ${has('students.edit') ? '<button class="btn btn-sm btn-soft" id="edit-student">تعديل البيانات</button>' : ''}
   </div>
   <section class="hero mt">
@@ -794,6 +1027,17 @@ routes.student = async (parts) => {
       <div class="stat"><div class="k">آخر تسجيل حضور</div><div class="v">${lastAttendance ? esc(fmtFullDate(lastAttendance)) : '—'}</div></div>
     </div>
   </section>
+  <div class="card mt">
+    <div class="card-title"><h3>كارت الحضور</h3><span class="eyebrow">QR</span></div>
+    <div class="qr-row">
+      <div class="qr-mini">${qrSvgTag(studentQrText(s), 4, 1)}</div>
+      <div class="qr-meta">
+        <div class="small muted">الكارت ده هو نفسه اللي بيطبع ويتمسح بالكاميرا. الكود اللي جواه:</div>
+        <div class="mt" style="font-weight:800;font-size:18px;direction:ltr;text-align:right">${esc(studentQrText(s))}</div>
+        <button class="btn btn-sm btn-soft mt" id="print-one-card-2">اطبع الكارت</button>
+      </div>
+    </div>
+  </div>
   <div class="card mt">
     <div class="card-title"><h3>بيانات الطالب</h3><span class="badge ${s.active ? 'ok' : 'bad'}">${s.active ? 'نشط' : 'موقوف'}</span></div>
     <div class="rows">
@@ -837,6 +1081,10 @@ document.addEventListener('click', (e) => {
   if (e.target.id === 'edit-student') {
     const sid = Number(location.hash.split('/')[2]);
     api('api_student', { p_id: sid }).then(d => studentSheet(d.student)).catch(err => toast(err.message, true));
+  }
+  if (e.target.id === 'print-one-card' || e.target.id === 'print-one-card-2') {
+    const sid = Number(location.hash.split('/')[2]);
+    api('api_student', { p_id: sid }).then(d => printCards([d.student], d.student.track_name || '')).catch(err => toast(err.message, true));
   }
   if (e.target.id === 'give-points') {
     const id = Number(location.hash.split('/')[2]);

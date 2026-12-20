@@ -210,3 +210,55 @@ table.tbl tr:last-child td{border-bottom:0}
 .door-error{margin-top:12px;padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.7;
   color:#F3C9C4;background:rgba(190,70,60,.12);border:1px solid rgba(190,70,60,.35)}
 .door-error a{color:#FFD9A0;text-decoration:underline}
+
+/* ---------- QR: كارت الطالب ---------- */
+#print-root{display:none}
+.qr-row{display:flex;align-items:center;gap:16px}
+.qr-mini{width:150px;height:150px;flex:0 0 auto;background:#fff;border-radius:16px;padding:9px;display:grid;place-items:center;box-shadow:0 12px 30px -18px rgba(0,0,0,.9)}
+.qr-mini svg{width:100%;height:100%;display:block}
+.qr-row .qr-meta{flex:1;min-width:0}
+
+/* ---------- QR scanner ---------- */
+.scan-back{position:fixed;inset:0;z-index:70;background:rgba(4,9,7,.95);display:flex;align-items:flex-start;justify-content:center;padding:14px;overflow:auto}
+.scan-panel{width:100%;max-width:520px;background:linear-gradient(170deg,rgba(24,45,36,.99),rgba(12,23,19,.99));border:1px solid var(--line);border-radius:22px;padding:16px;box-shadow:var(--shadow)}
+.scan-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px}
+.scan-title{font-family:var(--display);font-size:21px;color:var(--gold2)}
+.scan-sub{font-size:11.5px;color:var(--muted2)}
+.scan-video-wrap{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:4/3}
+.scan-video-wrap video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-frame{position:absolute;inset:14% 12%;border:2px solid rgba(235,212,155,.85);border-radius:16px;box-shadow:0 0 0 2000px rgba(0,0,0,.30);pointer-events:none}
+.scan-status{margin-top:12px;padding:11px 13px;border-radius:13px;font-size:13.5px;background:rgba(255,255,255,.04);border:1px solid var(--line2)}
+.scan-status.ok{background:rgba(87,167,115,.16);border-color:rgba(87,167,115,.42);color:#9BDEB1}
+.scan-status.err{background:rgba(192,90,72,.16);border-color:rgba(192,90,72,.42);color:#EDA395}
+.scan-status.warn{background:rgba(201,164,92,.16);border-color:var(--line);color:var(--gold2)}
+.scan-log{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.scan-row{display:flex;align-items:center;gap:10px;font-size:13px;padding:8px 10px;border-radius:11px;background:rgba(255,255,255,.03)}
+.scan-row.bad{background:rgba(192,90,72,.10)}
+.scan-dot{width:22px;height:22px;flex:0 0 auto;border-radius:7px;display:grid;place-items:center;background:rgba(87,167,115,.2);color:#9BDEB1;font-size:12px}
+.scan-row.bad .scan-dot{background:rgba(192,90,72,.22);color:#EDA395}
+.scan-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scan-st{font-size:11.5px;color:var(--muted2)}
+.scan-foot{margin-top:10px;font-size:11.5px;color:var(--muted2)}
+
+/* ---------- ورقة الطباعة A4 ---------- */
+.psheet{color:#111;background:#fff;font-family:'Tajawal',sans-serif}
+.phead{display:flex;justify-content:space-between;align-items:flex-end;gap:6mm;border-bottom:1.5pt solid #111;padding-bottom:3mm;margin-bottom:4mm}
+.ptitle{font-size:14pt;font-weight:800}
+.psub{font-size:9pt;color:#444}
+.pgrid{display:grid;grid-template-columns:1fr 1fr;gap:5mm}
+.pcard{display:flex;align-items:center;gap:4mm;border:1px dashed #777;border-radius:4mm;padding:4mm;background:#fff;height:46mm;break-inside:avoid;page-break-inside:avoid}
+.pcard .pqr{width:34mm;height:34mm;flex:0 0 auto}
+.pcard .pqr svg{width:100%;height:100%;display:block}
+.pinfo{flex:1;min-width:0}
+.pname{font-size:13pt;font-weight:800;line-height:1.25;color:#111}
+.pcode{font-size:11pt;font-weight:700;color:#222;letter-spacing:.5px;direction:ltr;text-align:right}
+.pclass{font-size:9pt;color:#555;margin-top:1mm}
+.pfoot{margin-top:4mm;font-size:8.5pt;color:#555;text-align:center}
+
+@media print{
+  @page{size:A4;margin:10mm}
+  html,body{background:#fff !important;color:#000 !important}
+  body::before{display:none !important}
+  #app,.tabbar,.topbar,#sheet-root,.toast,.scan-back{display:none !important}
+  #print-root{display:block !important}
+}
