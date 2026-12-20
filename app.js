@@ -908,9 +908,20 @@ function trackSheet(t) {
     </form>`);
   const del = $('#del-track');
   if (del) del.onclick = async () => {
-    if (!confirm('تحذف الفصل ده؟')) return;
-    try { await api('api_track_delete', { p_id: t.id }); closeSheet(); toast('اتحذف'); render(); }
-    catch (err) { toast(err.message, true); }
+    if (del.disabled) return;
+    del.disabled = true;
+    try {
+      const tracks = await api('api_tracks');
+      const latest = tracks.find(x => Number(x.id) === Number(t.id));
+      if (!latest) { toast('الفصل مش موجود أو مش متاح ليك', true); return; }
+      const studentsCount = Number(latest.students_all ?? latest.students ?? 0);
+      if (!confirm(`هيتحذف الفصل «${latest.name}» و${studentsCount} طالب، ومعاهم الحضور والنقاط. متأكد؟`)) return;
+      const out = await api('api_track_delete', { p_id: t.id });
+      closeSheet();
+      toast(`اتحذف الفصل و${Number(out.deleted_students ?? studentsCount)} طالب`);
+      render();
+    } catch (err) { toast(err.message, true); }
+    finally { if (del.isConnected) del.disabled = false; }
   };
 }
 
@@ -1124,8 +1135,8 @@ function impMappingHTML() {
     <div class="rule"></div>
     <div class="field"><label>الطريقة</label>
       <select class="input" id="imp-mode">
-        <option value="add" ${IMP.mode === 'add' ? 'selected' : ''}>إضافة الجديد فقط (الكود الموجود يتخطى)</option>
-        <option value="update" ${IMP.mode === 'update' ? 'selected' : ''}>إضافة وتحديث الموجود بالكود</option>
+        <option value="add" ${IMP.mode === 'add' ? 'selected' : ''}>إضافة الجديد فقط</option>
+        <option value="replace" ${IMP.mode === 'replace' ? 'selected' : ''}>استبدال</option>
       </select></div>
     <div class="card-title mt"><h3>معاينة</h3><span class="eyebrow">${mapped.length} طالب جاهز</span></div>
     <table class="tbl"><thead><tr><th>الاسم</th><th>الكود</th><th>تليفون</th><th>نقاط</th></tr></thead>
@@ -1135,6 +1146,20 @@ function impMappingHTML() {
   </div>`;
 }
 
+function countUniqueImportRows(rows) {
+  const seen = new Set();
+  let count = 0;
+  for (const row of rows) {
+    const name = String(row.name || '').trim();
+    if (!name) continue;
+    const code = String(row.code || '').trim().toLowerCase();
+    if (code && seen.has(code)) continue;
+    if (code) seen.add(code);
+    count++;
+  }
+  return count;
+}
+
 async function runImport() {
   const rows = impDataRows().map(r => {
     const o = {};
@@ -1142,6 +1167,15 @@ async function runImport() {
     return o;
   }).filter(o => o.name);
   try {
+    if (IMP.mode === 'replace') {
+      const tracks = await api('api_tracks');
+      const track = tracks.find(t => Number(t.id) === Number(IMP.trackId));
+      if (!track) throw new Error('الفصل مش متاح ليك');
+      const oldCount = Number(track.students_all ?? track.students ?? 0);
+      const newCount = countUniqueImportRows(rows);
+      const message = `هيتمسح ${oldCount} طالب من الفصل «${track.name}» مع حضورهم ونقاطهم، وهيدخل ${newCount} طالب من الملف. متأكد؟`;
+      if (!confirm(message)) return;
+    }
     const out = await api('api_import', { p_track_id: IMP.trackId, p_rows: rows, p_mode: IMP.mode });
     $('#imp-result').innerHTML = `<div class="card" style="background:rgba(87,167,115,.08)">
       <div class="pill-row"><span class="badge ok">جديد ${out.inserted}</span>
